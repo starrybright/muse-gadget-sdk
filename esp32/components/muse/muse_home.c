@@ -34,6 +34,7 @@
 #include "muse_clock.h"
 #include "muse_icons.h"
 #include "muse_input.h"
+#include "muse_lang.h"
 #include "muse_link.h"
 #include "muse_settings.h"
 #include "muse_state.h"
@@ -1093,7 +1094,18 @@ void muse_home_set_hidden(bool hidden)
 
 bool muse_home_clock_shown(void)
 {
-    return s_root && s_time && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN) && lv_label_get_text(s_time)[0] != 0;
+    return s_root && s_time && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN) &&
+           !lv_obj_has_flag(s_time, LV_OBJ_FLAG_HIDDEN) && lv_label_get_text(s_time)[0] != 0;
+}
+
+void muse_home_set_clock_visible(bool visible)
+{
+    lv_obj_t *rows[] = {s_time, s_line, s_state, s_name};
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        if (rows[i]) {
+            lv_obj_set_flag(rows[i], LV_OBJ_FLAG_HIDDEN, !visible);
+        }
+    }
 }
 
 int muse_home_line_y(void)
@@ -1116,6 +1128,20 @@ static void set_label(lv_obj_t *l, const char *text)
 static void fit_label(lv_obj_t *l, const char *text, int caps_top)
 {
     const muse_type_t *type = muse_type(s_g.short_side);
+#if CONFIG_MUSE_CJK_FONT
+    if (muse_text_has_cjk(text)) {
+        /* The type fonts have no CJK: the CJK label font (16 px, with
+         * its Latin fallback) draws a CJK caption instead of boxes. */
+        const lv_font_t *f = muse_lang_label_font(text, type->date);
+        if (lv_obj_get_style_text_font(l, 0) != f) {
+            lv_obj_set_style_text_font(l, f, 0);
+            lv_obj_set_height(l, lv_font_get_line_height(f));
+            lv_obj_align(l, LV_ALIGN_TOP_MID, 0, caps_top - muse_type_ink_top(f, 'H'));
+        }
+        set_label(l, text);
+        return;
+    }
+#endif
     const lv_font_t *fonts[] = { type->date, type->conn, type->row };
     int w = lv_obj_get_style_width(l, 0);
     const lv_font_t *f = fonts[2];

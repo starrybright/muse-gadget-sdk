@@ -103,6 +103,11 @@ bool muse_home_bench_mark(int *x, int *y, const struct _lv_font_t **font, uint32
 /* Hidden while a reply's page takes the face (muse_ui.c's answer layouts). */
 void muse_home_set_hidden(bool hidden);
 
+/* The clock rows (time, date/state line, name) hidden while a modal
+ * screen with its own title covers the home (the person picker):
+ * its title takes the time's place instead of printing over it. */
+void muse_home_set_clock_visible(bool visible);
+
 /* A hold at screen point x, y would be a talk press: the home's hold region
  * shows there (the face active, not locked), talks (Settings > Talk isn't
  * Button), and no shown call control takes the point (the call's

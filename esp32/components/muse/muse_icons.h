@@ -88,6 +88,7 @@ static inline const char *muse_icon_symbol(muse_icon_t icon)
     case MUSE_ICON_HOME: return LV_SYMBOL_HOME;
     case MUSE_ICON_DEVELOPER: return LV_SYMBOL_SETTINGS;
     case MUSE_ICON_CHARGING: return LV_SYMBOL_CHARGE;
+    case MUSE_ICON_TOUCH: return LV_SYMBOL_KEYBOARD;
     case MUSE_ICON_BACKSPACE: return LV_SYMBOL_BACKSPACE;
     default: return "";
     }
