@@ -1,0 +1,14 @@
+# Live voice calls with Muse (experimental): a tap on the talk button
+# starts a spoken conversation over the voice session, the next press
+# hangs up; holding the button still sends a voice note whose reply is
+# text captions. Without this, gadget replies are text only and the
+# speaker never speaks them (see ../README.md, "Replies from Muse
+# are text"). Needs a stable Wi-Fi connection: a call ends when the
+# connection drops.
+#
+# Load after the board overlay. The person picker's press gate covers
+# the tap that starts a call, and a session cannot expire mid-call
+# (muse_voice_in_call counts as busy), so a call always belongs to the
+# person selected when it started.
+
+CONFIG_MUSE_REALTIME_VOICE=y
