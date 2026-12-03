@@ -1059,4 +1059,60 @@ endif
             about half a second at 2 Mb/s, enough for a keyframe and the
             frames behind it.
 
+    config MUSE_PERSON_PICKER
+        bool "Touch person picker (a shared gadget: who is using it)"
+        depends on MUSE_ENABLED && !MUSE_UI_FREEINK
+        default n
+        help
+            For a gadget several people share (children, say): waking it
+            shows "Who is using this?" and the talk button works only
+            inside the chosen person's session, which times out back to
+            the picker. Muse reads the current person with profile.get
+            and routes the turn to that person's chat. People are seeded
+            from the names below on first boot and edited in
+            Settings > People (PINs, timeout, guest).
+
+    config MUSE_PERSON_TIMEOUT_S
+        int "Person session idle timeout (seconds)"
+        depends on MUSE_PERSON_PICKER
+        range 60 600
+        default 180
+
+    config MUSE_PERSON_GUEST_TIMEOUT_S
+        int "Guest session idle timeout (seconds)"
+        depends on MUSE_PERSON_PICKER
+        range 30 300
+        default 60
+
+    config MUSE_PERSON_GUEST
+        bool "Offer a Guest tile"
+        depends on MUSE_PERSON_PICKER
+        default y
+
+    config MUSE_PERSON1_NAME
+        string "Person 1 name"
+        depends on MUSE_PERSON_PICKER
+        default "小宇"
+
+    config MUSE_PERSON2_NAME
+        string "Person 2 name"
+        depends on MUSE_PERSON_PICKER
+        default "小晴"
+
+    config MUSE_PERSON3_NAME
+        string "Person 3 name"
+        depends on MUSE_PERSON_PICKER
+        default "爸爸"
+
+    config MUSE_PERSON4_NAME
+        string "Person 4 name (empty: none)"
+        depends on MUSE_PERSON_PICKER
+        default ""
+
+    config MUSE_PERSON_PARENT_ID
+        int "Which person is the parent (0: none)"
+        depends on MUSE_PERSON_PICKER
+        range 0 4
+        default 3
+
 endmenu
