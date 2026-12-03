@@ -166,7 +166,19 @@ bool muse_touch_press_wireless(void) { return false; }
 void muse_touch_set_shareable(bool (*shareable)(void)) { (void)shareable; }   /* no BLE sink here */
 int muse_touch_downs_within(int ms) { (void)ms; return 0; }
 /* The bench's named taps (the console's tap=): no console in the simulator. */
-bool muse_touch_tap_obj(lv_obj_t *obj, int ms, muse_touch_gesture_t *g) { (void)obj; (void)ms; (void)g; return false; }
+bool muse_touch_tap_obj(lv_obj_t *obj, int ms, muse_touch_gesture_t *g)
+{
+    /* As muse_touch.c's: a tap at the object's middle (the person
+     * picker's bench points ride on it in scenario person= lines). */
+    if (!obj || !lv_obj_is_visible(obj)) {
+        return false;
+    }
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    int x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
+    *g = (muse_touch_gesture_t){ x, y, x, y, ms };
+    return true;
+}
 bool muse_touch_slide_obj(lv_obj_t *slider, int value, muse_touch_gesture_t *g) { (void)slider; (void)value; (void)g; return false; }
 
 /* ---- Link, chat, Wi-Fi, BLE ---- */

@@ -161,6 +161,29 @@ bool muse_passcode_on(void) { return pass_on; }
 muse_pass_lock_t muse_passcode_lock_mode(void) { return MUSE_PASS_LOCK_SCREEN_OFF; }
 void muse_passcode_set_lock_mode(muse_pass_lock_t mode) { (void)mode; abort(); }
 void muse_passcode_ui_flow(muse_pass_flow_t flow, void (*done)(bool changed)) { (void)flow; (void)done; abort(); }
+/* The person picker's Settings > People page, with a two-person roster. */
+static muse_person_rec_t harness_people[2] = {
+    {.id = 1, .name = "Kid", .color = 0x38BDF8, .symbol = 0, .age_band = 1, .flags = 0, .pin_on = 0},
+    {.id = 2, .name = "Mum", .color = 0xF472B6, .symbol = 1, .age_band = 3, .flags = MUSE_PERSON_FLAG_PARENT, .pin_on = 1},
+};
+bool muse_person_enabled(void) { return true; }
+bool muse_person_guest_on(void) { return true; }
+uint16_t muse_person_timeout_s(void) { return 180; }
+int muse_person_count(void) { return 2; }
+const muse_person_rec_t *muse_person_at(int index) { return index >= 0 && index < 2 ? &harness_people[index] : NULL; }
+uint32_t muse_person_roster_rev(void) { return 1; }
+uint16_t muse_person_add(const char *name) { (void)name; abort(); }
+bool muse_person_remove_person(uint16_t id) { (void)id; abort(); }
+bool muse_person_rename(uint16_t id, const char *name) { (void)id; (void)name; abort(); }
+bool muse_person_set_age(uint16_t id, uint8_t band) { (void)id; (void)band; abort(); }
+bool muse_person_cycle_color(uint16_t id) { (void)id; abort(); }
+bool muse_person_cycle_symbol(uint16_t id) { (void)id; abort(); }
+void muse_person_set_picker_enabled(bool on) { (void)on; abort(); }
+void muse_person_set_guest_enabled(bool on) { (void)on; abort(); }
+void muse_person_set_idle_timeout(uint16_t s) { (void)s; abort(); }
+void muse_person_ui_set_pin_flow(uint16_t id, void (*done)(bool)) { (void)id; (void)done; abort(); }
+void muse_person_ui_off_pin_flow(uint16_t id, void (*done)(bool)) { (void)id; (void)done; abort(); }
+const lv_font_t *muse_person_ui_name_font(void) { return &lv_font_montserrat_14; }
 bool muse_link_face_available(void) { return sweep; }
 bool muse_link_face_size_small(void) { SWEEP_ONLY(); return false; }
 void muse_link_face_size_set(bool small) { (void)small; abort(); }
