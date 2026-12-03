@@ -216,6 +216,10 @@ target_sources(muse_simulator PRIVATE
     "${MUSE_COMPONENT_DIR}/muse_passcode_core.c"
     "${MUSE_COMPONENT_DIR}/muse_passcode.c"
     "${MUSE_COMPONENT_DIR}/muse_passcode_ui.c"
+    src/sim_person.c
+    "${MUSE_COMPONENT_DIR}/muse_person_core.c"
+    "${MUSE_COMPONENT_DIR}/muse_person_ui.c"
+    "${MUSE_COMPONENT_DIR}/fonts/muse_font_cjk_16.c"
     "${MUSE_COMPONENT_DIR}/muse_call.c"
     "${MUSE_COMPONENT_DIR}/muse_call_at.c"
     "${MUSE_COMPONENT_DIR}/muse_subs.c"
@@ -590,6 +594,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
             "${CMAKE_CURRENT_BINARY_DIR}/menu_fakes/muse_call_stubs.c"
             "${MUSE_COMPONENT_DIR}/muse_lang.c"
             "${MUSE_COMPONENT_DIR}/muse_text.c"
+            "${MUSE_COMPONENT_DIR}/fonts/muse_font_cjk_16.c"
         )
         # The harness defines esp_app_get_description() itself, which the
         # simulator's own compat/esp_app_desc.h has inline: link_fakes'

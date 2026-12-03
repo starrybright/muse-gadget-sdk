@@ -42,6 +42,8 @@
 #include "muse_state.h"
 #include "muse_settings.h"
 #include "muse_passcode.h"
+#include "muse_person.h"
+#include "muse_person_ui.h"
 #include "muse_settings_ui.h"
 #include "muse_subs.h"
 #include "muse_ui.h"
@@ -968,6 +970,32 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
         printf("@passenter %d\n", (int)muse_passcode_check(value));
         return true;
     }
+    /* The person picker: person=none ends the session (the picker shows),
+     * person=<id> taps that tile (person 2's PIN pad follows),
+     * person=pinDDDD taps the pad's digits, person=chip taps the chip. */
+    if (!strcmp(key, "person")) {
+        muse_touch_gesture_t g;
+        render_for(300, real_time); /* let the picker build its tiles */
+        if (!strcmp(value, "none")) {
+            muse_person_end_session();
+            muse_person_request_picker();
+            return true;
+        }
+        if (!strncmp(value, "pin", 3) && strlen(value) == 7) {
+            for (int i = 3; i < 7; i++) {
+                char what[8] = {'p', 'i', 'n', '.', value[i], '\0'};
+                if (!muse_person_ui_bench_point(what, &g)) return false;
+                tap(g.x1, g.y1, real_time);
+                render_for(120, real_time);
+            }
+            return true;
+        }
+        if (!muse_person_ui_bench_point(value, &g)) {
+            return false;
+        }
+        tap(g.x1, g.y1, real_time);
+        return true;
+    }
     if (!strcmp(key, "stroke")) {
         return stroke(value, real_time);
     }
@@ -1263,6 +1291,7 @@ int main(int argc, char **argv)
         return 1;
     }
     muse_passcode_init();   /* no passcode at the start of a run (RAM record) */
+    muse_person_start();    /* the seeded roster (RAM; person 2's PIN is 1234) */
     if (muse_ui_start() != ESP_OK) {
         fprintf(stderr, "UI initialization failed\n");
         return 1;

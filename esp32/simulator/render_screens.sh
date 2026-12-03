@@ -100,6 +100,27 @@ advance=200"
 tap=$k6
 tap=$k6
 tap=$k6"
+  # The person picker: the translucent picker over the face, a chosen
+  # person at home (identity ring + chip), the PIN pad, Settings >
+  # People with one person's edit page, and a swipe from the picker
+  # into Settings (the picker must not block the tileview).
+  case $c in
+    m5sw) swipe="233,233;180,233;120,233;60,233;up" ;;
+    scw1) swipe="206,206;160,206;110,206;60,206;up" ;;
+    emo1) swipe="240,240;185,240;125,240;65,240;up" ;;
+    wc6)  swipe="184,224;140,224;95,224;55,224;up" ;;
+  esac
+  shot $b $c person_picker "person=none"
+  shot $b $c person_home "person=1"
+  shot $b $c person_home_caption "person=1
+caption=HOLD LONGER TO TALK"
+  shot $b $c person_pin "person=2"
+  shot $b $c person_swipe_settings "person=none
+advance=300
+stroke=$swipe
+advance=700"
+  shot $b $c settings_people "page=settings/people"
+  shot $b $c settings_person "page=settings/person"
   shot $b $c passcode_settings "passcode=1234
 page=settings/passcode"
   shot $b $c passcode_settings_off "page=settings/passcode"
