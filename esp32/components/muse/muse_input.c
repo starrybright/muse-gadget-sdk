@@ -82,6 +82,7 @@
 #include "muse_passcode.h"
 #if !CONFIG_MUSE_UI_FREEINK
 #include "muse_passcode_ui.h"
+#include "muse_person_ui.h"
 #endif
 #include "muse_perf.h"
 #include "muse_settings.h"
@@ -1923,6 +1924,8 @@ static void bench_tap_lvgl(const char *what)
         return;
     } else if (!strncmp(what, "pass.", 5)) {
         found = muse_passcode_ui_bench_point(what + 5, &g);   /* the keypad's keys, as a finger */
+    } else if (!strncmp(what, "person.", 7)) {
+        found = muse_person_ui_bench_point(what + 7, &g);   /* the picker's tiles and PIN pad */
     }
     if (!found) {
         ESP_LOGW("mg.bench", "tap %s: not on the screen now", bench_what(what));

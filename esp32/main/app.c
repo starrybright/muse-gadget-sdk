@@ -135,6 +135,7 @@
 #include "muse_wakeword_glue.h"
 #include "muse_settings.h"
 #include "muse_passcode.h"
+#include "muse_person.h"
 // Muse joins Wi-Fi from its own settings, before or without pairing.
 #define WIFI_WITHOUT_PAIRING 1
 #else
@@ -3445,6 +3446,14 @@ static cJSON *on_ws_command(
 #if CONFIG_MUSE_AVATAR_FACE
     if (strcmp(command, "face.set") == 0) {
         return mg_face_command(params, request_id, session_generation);
+    }
+#endif
+#if CONFIG_MUSE_PERSON_PICKER
+    {
+        cJSON *person = muse_person_command(command, params);
+        if (person) {
+            return person;
+        }
     }
 #endif
 #if CONFIG_MUSE_WATCHER_CAMERA || CONFIG_MUSE_P4_CSI_CAMERA || CONFIG_MUSE_MOSAICO_CAMERA

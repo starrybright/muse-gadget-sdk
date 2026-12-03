@@ -51,6 +51,8 @@
 #include "muse_link.h"
 #include "muse_passcode.h"
 #include "muse_passcode_ui.h"
+#include "muse_person.h"
+#include "muse_person_ui.h"
 #include "muse_settings.h"
 #if CONFIG_MUSE_AVATAR_SYNC
 #include "muse_avatar.h"
@@ -245,6 +247,9 @@ static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *
 #endif
 static lv_obj_t *s_talk, *s_aboutp, *s_dev, *s_tests, *s_vib;
 static lv_obj_t *s_passp, *s_pass_lockp;                   /* Passcode and its Lock */
+#if CONFIG_MUSE_PERSON_PICKER
+static lv_obj_t *s_peoplep, *s_person_editp;               /* People and one person's edit page */
+#endif
 static lv_obj_t *s_facep;                                   /* Watch face */
 static lv_obj_t *s_about_reset;
 /* Developer mode (muse_settings_developer()): five taps on About's FW
@@ -269,6 +274,9 @@ static bool s_going_back;
 /* Home values. */
 static lv_obj_t *s_home_wifi, *s_home_hatch, *s_home_ble, *s_home_sound, *s_home_sleep, *s_home_battery, *s_about;
 static lv_obj_t *s_home_talk, *s_home_about, *s_home_power, *s_home_dev, *s_home_pass, *s_home_pass_val;
+#if CONFIG_MUSE_PERSON_PICKER
+static lv_obj_t *s_home_people_val;
+#endif
 static lv_obj_t *s_home_restart;
 static lv_obj_t *s_home_face;   /* Watch face */
 static int64_t s_power_armed_us, s_restart_armed_us;
@@ -2409,6 +2417,393 @@ static void build_pass_lock_page(lv_obj_t *tile)
     tick_pass_lock();
 }
 
+#if CONFIG_MUSE_PERSON_PICKER
+/* ---------- People ---------- */
+
+/* Settings > People: the person picker's switch, its session timeout and
+ * guest tile, and the roster itself: tap a person to edit them (name,
+ * nicknames, age band, colour, symbol, PIN, delete), or add a new one.
+ * The build's CONFIG_MUSE_PERSON*_NAME only seeds the first roster. */
+static lv_obj_t *s_people_timeout_val;
+static lv_obj_t *s_people_pin_vals[MUSE_PERSON_MAX];
+static lv_obj_t *s_edit_name_val, *s_edit_age_val, *s_edit_color_val, *s_edit_symbol_val,
+    *s_edit_pin_val;
+static uint16_t s_edit_id;
+static bool s_edit_armed; /* delete asked once */
+static void build_people_page(lv_obj_t *tile);
+static void build_person_edit_page(lv_obj_t *tile);
+static const page_t PEOPLE = { &s_peoplep, build_people_page, NULL };
+static const page_t PERSON_EDIT = { &s_person_editp, build_person_edit_page, &PEOPLE };
+
+static void people_rebuild(bool changed)
+{
+    if (!changed || !s_peoplep || s_current != s_peoplep) {
+        return;
+    }
+    lv_obj_t *old = s_peoplep;
+    s_peoplep = NULL;
+    build_people_page(s_tile);
+    show(s_peoplep);
+    drop(old);
+}
+
+static void person_edit_rebuild(bool changed)
+{
+    if (!changed || !s_person_editp || s_current != s_person_editp) {
+        return;
+    }
+    lv_obj_t *old = s_person_editp;
+    s_person_editp = NULL;
+    build_person_edit_page(s_tile);
+    show(s_person_editp);
+    drop(old);
+}
+
+static const muse_person_rec_t *edit_rec(void)
+{
+    for (int i = 0; i < muse_person_count(); i++) {
+        const muse_person_rec_t *r = muse_person_at(i);
+        if (r && r->id == s_edit_id) {
+            return r;
+        }
+    }
+    return NULL;
+}
+
+static void on_people_sw(lv_event_t *e)
+{
+    muse_person_set_picker_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+    people_rebuild(true);
+}
+
+static void on_people_guest_sw(lv_event_t *e)
+{
+    muse_person_set_guest_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void on_people_timeout(lv_event_t *e)
+{
+    (void)e;
+    static const uint16_t choices[] = {60, 180, 300, 600};
+    uint16_t now = muse_person_timeout_s();
+    uint16_t next = choices[0];
+    for (size_t i = 0; i < sizeof(choices) / sizeof(choices[0]); i++) {
+        if (choices[i] == now) {
+            next = choices[(i + 1) % (sizeof(choices) / sizeof(choices[0]))];
+        }
+    }
+    muse_person_set_idle_timeout(next);
+    set_val(s_people_timeout_val, "%d s", next);
+}
+
+static void on_people_person(lv_event_t *e)
+{
+    s_edit_id = (uint16_t)(intptr_t)lv_event_get_user_data(e);
+    s_edit_armed = false;
+    open_page(&PERSON_EDIT);
+}
+
+static void on_people_add(lv_event_t *e)
+{
+    (void)e;
+    uint16_t id = muse_person_add("新人員");
+    if (id) {
+        s_edit_id = id;
+        s_edit_armed = false;
+        open_page(&PERSON_EDIT);
+    }
+}
+
+static void on_edit_pin(lv_event_t *e)
+{
+    (void)e;
+    muse_person_ui_set_pin_flow(s_edit_id, person_edit_rebuild);
+}
+
+static void on_edit_pin_off(lv_event_t *e)
+{
+    (void)e;
+    muse_person_ui_off_pin_flow(s_edit_id, person_edit_rebuild);
+}
+
+static const lv_font_t *s_ta_font_saved;
+
+static void on_edit_name_done(const char *text)
+{
+    if (s_ta_font_saved) {
+        lv_obj_set_style_text_font(s_text_ta, s_ta_font_saved, 0);
+        s_ta_font_saved = NULL;
+    }
+    if (text && text[0]) {
+        muse_person_rename(s_edit_id, text);
+    }
+    person_edit_rebuild(true);
+}
+
+static void on_edit_name(lv_event_t *e)
+{
+    (void)e;
+    const muse_person_rec_t *r = edit_rec();
+    open_text("名字", r ? r->name : "", false, 12, "名字", on_edit_name_done, s_person_editp);
+    const lv_font_t *font = muse_person_ui_name_font();
+    if (font && s_text_ta) {
+        s_ta_font_saved = lv_obj_get_style_text_font(s_text_ta, 0);
+        lv_obj_set_style_text_font(s_text_ta, font, 0);
+    }
+}
+
+static void on_edit_nickname(lv_event_t *e)
+{
+    muse_person_rename(s_edit_id, lv_event_get_user_data(e));
+    person_edit_rebuild(true);
+}
+
+static void on_edit_age(lv_event_t *e)
+{
+    (void)e;
+    const muse_person_rec_t *r = edit_rec();
+    if (!r) {
+        return;
+    }
+    static const uint8_t order[] = {MUSE_PERSON_AGE_PRESCHOOL, MUSE_PERSON_AGE_ELEMENTARY,
+                                    MUSE_PERSON_AGE_TEEN, MUSE_PERSON_AGE_PARENT};
+    uint8_t next = order[0];
+    for (size_t i = 0; i < sizeof(order); i++) {
+        if (order[i] == r->age_band) {
+            next = order[(i + 1) % sizeof(order)];
+        }
+    }
+    muse_person_set_age(s_edit_id, next);
+    person_edit_rebuild(true);
+}
+
+static void on_edit_color(lv_event_t *e)
+{
+    (void)e;
+    muse_person_cycle_color(s_edit_id);
+    person_edit_rebuild(true);
+}
+
+static void on_edit_symbol(lv_event_t *e)
+{
+    (void)e;
+    muse_person_cycle_symbol(s_edit_id);
+    person_edit_rebuild(true);
+}
+
+static void on_edit_delete(lv_event_t *e)
+{
+    (void)e;
+    if (!s_edit_armed) {
+        s_edit_armed = true;
+        person_edit_rebuild(true);
+        return;
+    }
+    s_edit_armed = false;
+    muse_person_remove_person(s_edit_id);
+    /* Back to a fresh People page (the roster changed under it). */
+    lv_obj_t *old_edit = s_person_editp;
+    s_person_editp = NULL;
+    lv_obj_t *old_people = s_peoplep;
+    s_peoplep = NULL;
+    build_people_page(s_tile);
+    show(s_peoplep);
+    s_page = &PEOPLE;
+    drop(old_edit);
+    drop(old_people);
+}
+
+/* Names are drawn in the picker's CJK font, not the menu's. */
+static void people_name_font(lv_obj_t *row_obj, const char *name)
+{
+    const lv_font_t *font = muse_person_ui_name_font();
+    if (!font) {
+        return;
+    }
+    uint32_t n = lv_obj_get_child_count(row_obj);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *c = lv_obj_get_child(row_obj, i);
+        if (lv_obj_check_type(c, &lv_label_class) && strcmp(lv_label_get_text(c), name) == 0) {
+            lv_obj_set_style_text_font(c, font, 0);
+        }
+    }
+}
+
+static void build_people_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_peoplep = page(tile, "People", true, &list);
+    s_people_timeout_val = NULL;
+    for (int i = 0; i < MUSE_PERSON_MAX; i++) {
+        s_people_pin_vals[i] = NULL;
+    }
+    switch_row(list, "Person picker", muse_person_enabled(), on_people_sw);
+    if (!muse_person_enabled()) {
+        note(list, "On: the screen asks who is using this gadget, and each person talks in their own chat.");
+        return;
+    }
+    row(list, LV_SYMBOL_REFRESH, "Session timeout", &s_people_timeout_val, on_people_timeout, NULL);
+    set_val(s_people_timeout_val, "%d s", muse_person_timeout_s());
+    switch_row(list, "Guest tile", muse_person_guest_on(), on_people_guest_sw);
+    int n = muse_person_count();
+    for (int i = 0; i < n; i++) {
+        const muse_person_rec_t *r = muse_person_at(i);
+        if (!r) {
+            continue;
+        }
+        lv_obj_t *row_obj = icon_row(list, MUSE_ICON_TOUCH, r->name, &s_people_pin_vals[i],
+                                     on_people_person, (void *)(intptr_t)r->id);
+        people_name_font(row_obj, r->name);
+        set_text(s_people_pin_vals[i], r->pin_on ? "PIN on" : "No PIN");
+    }
+    if (n < MUSE_PERSON_MAX) {
+        lv_obj_t *add_row = row(list, LV_SYMBOL_PLUS, "＋ 新增人員", NULL, on_people_add, NULL);
+        people_name_font(add_row, "＋ 新增人員");
+    }
+    note(list, "Tap a person to edit them: name, age, colour, symbol, PIN.");
+}
+
+/* One person's edit page (Settings > People > a person). */
+static const char *age_name(uint8_t band)
+{
+    switch (band) {
+    case MUSE_PERSON_AGE_PRESCHOOL:
+        return "學齡前";
+    case MUSE_PERSON_AGE_TEEN:
+        return "青少年";
+    case MUSE_PERSON_AGE_PARENT:
+        return "家長";
+    default:
+        return "小學";
+    }
+}
+
+static void edit_value_font(lv_obj_t *val)
+{
+    const lv_font_t *font = muse_person_ui_name_font();
+    if (font && val) {
+        lv_obj_set_style_text_font(val, font, 0);
+    }
+}
+
+static void build_person_edit_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_person_editp = page(tile, "Person", true, &list);
+    s_edit_name_val = s_edit_age_val = s_edit_color_val = s_edit_symbol_val = s_edit_pin_val =
+        NULL;
+    const muse_person_rec_t *r = edit_rec();
+    if (!r) {
+        note(list, "This person is gone.");
+        return;
+    }
+    lv_obj_t *name_row =
+        icon_row(list, MUSE_ICON_TOUCH, "名字", &s_edit_name_val, on_edit_name, NULL);
+    people_name_font(name_row, "名字");
+    set_text(s_edit_name_val, r->name);
+    edit_value_font(s_edit_name_val);
+
+    lv_obj_t *nick_row = row(list, LV_SYMBOL_EDIT, "常用稱呼", NULL, NULL, NULL);
+    people_name_font(nick_row, "常用稱呼");
+    lv_obj_t *nicks = lv_obj_create(list);
+    lv_obj_remove_style_all(nicks);
+    lv_obj_set_width(nicks, lv_pct(100));
+    lv_obj_set_flex_flow(nicks, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(nicks, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(nicks, 8, 0);
+    lv_obj_set_style_pad_column(nicks, 8, 0);
+    lv_obj_remove_flag(nicks, LV_OBJ_FLAG_SCROLLABLE);
+    static const char *const nicknames[] = {"哥哥", "姊姊", "弟弟", "妹妹",
+                                            "爸爸", "媽媽", "阿公", "阿嬤"};
+    for (size_t i = 0; i < sizeof(nicknames) / sizeof(nicknames[0]); i++) {
+        lv_obj_t *b = lv_button_create(nicks);
+        lv_obj_set_size(b, 84, 44);
+        lv_obj_set_style_radius(b, 22, 0);
+        lv_obj_t *l = lv_label_create(b);
+        lv_label_set_text(l, nicknames[i]);
+        edit_value_font(l);
+        lv_obj_center(l);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b, on_edit_nickname, LV_EVENT_CLICKED, (void *)nicknames[i]);
+    }
+
+    lv_obj_t *age_row =
+        row(list, LV_SYMBOL_REFRESH, "年齡層", &s_edit_age_val, on_edit_age, NULL);
+    people_name_font(age_row, "年齡層");
+    set_text(s_edit_age_val, age_name(r->age_band));
+    edit_value_font(s_edit_age_val);
+
+    lv_obj_t *color_row =
+        row(list, LV_SYMBOL_REFRESH, "顏色", &s_edit_color_val, on_edit_color, NULL);
+    people_name_font(color_row, "顏色");
+    /* A colour block, not a glyph: the CJK font has no ●. */
+    set_text(s_edit_color_val, "    ");
+    edit_value_font(s_edit_color_val);
+    lv_obj_set_style_bg_color(s_edit_color_val, lv_color_hex(r->color), 0);
+    lv_obj_set_style_bg_opa(s_edit_color_val, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_edit_color_val, 6, 0);
+
+    static const char *const symbols[4] = {"圓形", "三角形", "方形", "星形"};
+    lv_obj_t *symbol_row =
+        row(list, LV_SYMBOL_REFRESH, "符號", &s_edit_symbol_val, on_edit_symbol, NULL);
+    people_name_font(symbol_row, "符號");
+    set_text(s_edit_symbol_val, symbols[r->symbol & 3]);
+    edit_value_font(s_edit_symbol_val);
+
+    lv_obj_t *pin_row = icon_row(list, MUSE_ICON_LOCK, r->pin_on ? "變更 PIN" : "設定 PIN",
+                                 &s_edit_pin_val, on_edit_pin, NULL);
+    people_name_font(pin_row, r->pin_on ? "變更 PIN" : "設定 PIN");
+    set_text(s_edit_pin_val, r->pin_on ? "PIN on" : "No PIN");
+    if (r->pin_on) {
+        lv_obj_t *off_row = row(list, LV_SYMBOL_CLOSE, "關閉 PIN", NULL, on_edit_pin_off, NULL);
+        people_name_font(off_row, "關閉 PIN");
+    }
+
+    lv_obj_t *del_row = row(list, LV_SYMBOL_TRASH, s_edit_armed ? "確定刪除？" : "刪除人員",
+                            NULL, on_edit_delete, NULL);
+    people_name_font(del_row, s_edit_armed ? "確定刪除？" : "刪除人員");
+}
+
+static void tick_person_edit(void)
+{
+    const muse_person_rec_t *r = edit_rec();
+    if (!r) {
+        return;
+    }
+    if (s_edit_name_val) {
+        set_text(s_edit_name_val, r->name);
+    }
+    if (s_edit_age_val) {
+        set_text(s_edit_age_val, age_name(r->age_band));
+    }
+    if (s_edit_color_val) {
+        lv_obj_set_style_bg_color(s_edit_color_val, lv_color_hex(r->color), 0);
+    }
+    if (s_edit_symbol_val) {
+        static const char *const symbols[4] = {"圓形", "三角形", "方形", "星形"};
+        set_text(s_edit_symbol_val, symbols[r->symbol & 3]);
+    }
+    if (s_edit_pin_val) {
+        set_text(s_edit_pin_val, r->pin_on ? "PIN on" : "No PIN");
+    }
+}
+
+static void tick_people(void)
+{
+    if (s_people_timeout_val) {
+        set_val(s_people_timeout_val, "%d s", muse_person_timeout_s());
+    }
+    int n = muse_person_count();
+    for (int i = 0; i < n && i < MUSE_PERSON_MAX; i++) {
+        const muse_person_rec_t *r = muse_person_at(i);
+        if (r && s_people_pin_vals[i]) {
+            set_text(s_people_pin_vals[i], r->pin_on ? "PIN on" : "No PIN");
+        }
+    }
+}
+#endif /* CONFIG_MUSE_PERSON_PICKER */
+
 /* ---------- About ---------- */
 
 static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
@@ -3539,6 +3934,10 @@ static void build_home(lv_obj_t *tile)
         /* After Display, On / Off. */
         s_home_pass = icon_row(list, MUSE_ICON_LOCK, "Passcode", &s_home_pass_val, on_nav, (void *)&PASS);
     }
+#if CONFIG_MUSE_PERSON_PICKER
+    s_home_people_val = NULL;
+    icon_row(list, MUSE_ICON_TOUCH, "People", &s_home_people_val, on_nav, (void *)&PEOPLE);
+#endif
     if (muse_input_talk_choice()) {
         icon_row(list, MUSE_ICON_MIC, "Talk", &s_home_talk, on_nav, (void *)&TALK);
     }
@@ -3621,6 +4020,11 @@ static void tick_home(void)
     if (s_home_pass_val) {
         set_text(s_home_pass_val, muse_passcode_on() ? "On" : "Off");
     }
+#if CONFIG_MUSE_PERSON_PICKER
+    if (s_home_people_val) {
+        set_text(s_home_people_val, muse_person_enabled() ? "On" : "Off");
+    }
+#endif
     if (s_home_talk) {
         static const char *const SHORT[] = { "Both", "Screen", "Button" };
         set_text(s_home_talk, SHORT[muse_settings_talk_mode() % 3]);
@@ -3828,6 +4232,12 @@ void muse_settings_ui_tick(bool visible)
         tick_pass();
     } else if (s_current == s_pass_lockp) {
         tick_pass_lock();
+#if CONFIG_MUSE_PERSON_PICKER
+    } else if (s_current == s_peoplep) {
+        tick_people();
+    } else if (s_current == s_person_editp) {
+        tick_person_edit();
+#endif
 #if MUSE_VIB_TESTS
     } else if (s_current == s_vib) {
         tick_vib();
@@ -3851,6 +4261,9 @@ void muse_settings_ui_open(const char *name)
         { "sound", &SOUND }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
         { "bluetooth", &BLE }, { "wifi", &WIFI }, { "muse", &HATCH }, { "about", &ABOUT }, { "developer", &DEV },
         { "passcode", &PASS }, { "watchface", &FACE },
+#if CONFIG_MUSE_PERSON_PICKER
+        { "people", &PEOPLE },
+#endif
 #if CONFIG_MUSE_UI_THEME
         { "appearance", &APPEARANCE },
 #endif
@@ -3867,6 +4280,16 @@ void muse_settings_ui_open(const char *name)
             return;
         }
     }
+#if CONFIG_MUSE_PERSON_PICKER
+    if (!strcmp(name, "person") && muse_person_count() > 0) {
+        open_page(&PEOPLE);
+        const muse_person_rec_t *r = muse_person_at(0);
+        s_edit_id = r ? r->id : 0;
+        s_edit_armed = false;
+        open_page(&PERSON_EDIT);   /* back goes to People */
+        return;
+    }
+#endif
     if (!strcmp(name, "passcode_lock") && muse_passcode_supported() && muse_passcode_on()) {
         open_page(&PASS);
         open_page(&PASS_LOCK);   /* back goes to Passcode */

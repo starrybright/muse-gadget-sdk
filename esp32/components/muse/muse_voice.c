@@ -43,6 +43,7 @@
 #endif
 #include "muse_settings.h"
 #include "muse_motion.h"
+#include "muse_person.h"
 #include "muse_state.h"
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
@@ -485,7 +486,12 @@ typedef struct {
     size_t frames;
     int64_t at_us;   /* when it was recorded */
     int tries;
+    uint16_t person_id;   /* who recorded it (person picker); 0: picker off */
 } held_note_t;
+
+/* The person whose press is being decided (the gate below): a note saved
+ * from it keeps the id, so a resend never lands in another person's chat. */
+static uint16_t s_note_person;
 
 static int s_held_count;
 static volatile bool s_waiting;        /* muse_voice_notes_waiting() */
@@ -1580,6 +1586,7 @@ static void hold_rec(bool tried)
         .frames = s_rec_n,
         .at_us = esp_timer_get_time(),
         .tries = tried,
+        .person_id = s_note_person,
     };
     s_rec = NULL;
     if (tried) {
@@ -1656,7 +1663,26 @@ static muse_hatch_ev_t wait_landed(void)
     return MUSE_HATCH_EV_NONE;
 }
 
+/* A saved note goes only to its own person's chat: with the picker on,
+ * the same person must be selected again (a new session of theirs is
+ * fine); another person, or nobody, drops it. */
+static bool held_person_ok(const held_note_t *h)
+{
+#if CONFIG_MUSE_PERSON_PICKER
+    if (!h->person_id) {
+        return true;   /* recorded with the picker off */
+    }
+    muse_person_snapshot_t s;
+    muse_person_current(&s);
+    return s.person_id == h->person_id;
+#else
+    (void)h;
+    return true;
+#endif
+}
+
 #if CONFIG_MUSE_RESEND_NOTES
+
 /*
  * Sends the oldest saved note again, quietly: the screen changes only once
  * it lands or won't be sent again. Once the VM has it, awake, its reply
@@ -1668,6 +1694,14 @@ static muse_hatch_ev_t wait_landed(void)
 static bool send_held(bool asleep)
 {
     held_note_t *h = &s_held[0];
+    if (!held_person_ok(h)) {
+        ESP_LOGW(TAG, "saved note dropped: its person isn't selected");
+        drop_oldest();
+        if (!asleep) {
+            go_idle("Saved note dropped");
+        }
+        return false;
+    }
     ESP_LOGI(TAG, "sending a saved note%s: %.1fs, from %llds ago, try %d", asleep ? " (asleep)" : "",
              (double)h->frames / MUSE_AUDIO_RATE, (long long)((esp_timer_get_time() - h->at_us) / 1000000),
              h->tries + 1);
@@ -1717,6 +1751,14 @@ static bool send_held(bool asleep)
 static bool send_held(bool quiet)
 {
     held_note_t *h = &s_held[0];
+    if (!held_person_ok(h)) {
+        ESP_LOGW(TAG, "saved note dropped: its person isn't selected");
+        drop_oldest();
+        if (!quiet) {
+            go_idle("Saved note dropped");
+        }
+        return false;
+    }
     ESP_LOGI(TAG, "sending a saved note%s: %.1fs, from %llds ago, try %d", quiet ? " (asleep)" : "",
              (double)h->frames / MUSE_AUDIO_RATE, (long long)((esp_timer_get_time() - h->at_us) / 1000000),
              h->tries + 1);
@@ -2708,6 +2750,23 @@ static void voice_task(void *arg)
             synthetic = ev_synthetic(&ev);
         }
         s_barge_owed = true;   /* this press is being decided: its touch-down's pause is ours to end */
+#if CONFIG_MUSE_PERSON_PICKER
+        /* The person picker: a press outside a person's session starts
+         * nothing (the mic never opens); the picker shows instead. */
+        if (!muse_person_may_talk()) {
+            muse_input_clear_call_pending(s_press_mark);
+            muse_person_request_picker();
+            muse_state_set_hint("先點你的頭像喔");
+            pending_down = false;
+            continue;
+        }
+        {
+            muse_person_snapshot_t ps;
+            muse_person_current(&ps);
+            s_note_person = ps.person_id;
+        }
+        muse_person_note_activity();
+#endif
         bool ptt = muse_voice_ptt_enabled();
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
         /* The voice transport, picked at the press: the BLE client, the

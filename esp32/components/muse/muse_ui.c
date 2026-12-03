@@ -80,6 +80,8 @@ extern uint16_t muse_pixel_cell_rgb565(int x, int y) __attribute__((weak));
 #endif
 #include "muse_passcode.h"
 #include "muse_passcode_ui.h"
+#include "muse_person.h"
+#include "muse_person_ui.h"
 #if CONFIG_MUSE_AVATAR_SYNC
 #include "muse_avatar.h"
 #if CONFIG_MUSE_UI_THEME
@@ -537,6 +539,7 @@ static int s_full_reply_h;  /* the caption's height while it fills the screen */
 static bool s_full_reply;
 static bool s_caption_shown;
 #endif
+static lv_obj_t *s_status_row;  /* connectivity icons + power, top centre */
 static lv_obj_t *s_state_lbl;
 static lv_obj_t *s_name_lbl;    /* this gadget's own name, to tell it from the next one */
 static lv_obj_t *s_power_lbl;
@@ -2054,6 +2057,7 @@ static void build_screen(void)
 
     /* Status line: connectivity icons + power. */
     lv_obj_t *status = lv_obj_create(face);
+    s_status_row = status;
     lv_obj_remove_style_all(status);
     lv_obj_remove_flag(status, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -2862,6 +2866,19 @@ static void build_overlays(void)
     if (s_home) {
         muse_passcode_ui_build();
     }
+
+    /* The person picker's screens, in the same place: under the pairing
+     * card and the sleep cover, over the home. */
+#if CONFIG_MUSE_PERSON_PICKER
+    if (muse_board->touch) {
+        muse_person_ui_build(s_face, s_w, s_h, muse_board->round, caption_font());
+        if (s_home) {
+            /* Under the date line: the home's top row and time keep
+             * theirs, and Muse's ink starts below. */
+            muse_person_ui_set_chip_y(s_hg.date_top + s_hg.date_caps + 4);
+        }
+    }
+#endif
 
     /* BLE pairing code, or the Muse app's ask for the talk button: a centred
      * column in one typeface, the code large. The small card grows with the hint. */
@@ -3846,8 +3863,11 @@ __attribute__((weak)) void muse_pixel_set_background(uint32_t rgb) {(void)rgb;}
 void muse_ui_page_name(char *buf, size_t n)
 {
     const char *pass = muse_passcode_ui_page_name();   /* the passcode screens: "keypad", "wait", "forgot", "locked" */
+    const char *person = muse_person_ui_page_name();   /* the person screens: "picker", "pin", "set-pin" */
     if (pass) {
         snprintf(buf, n, "passcode/%s", pass);
+    } else if (person) {
+        snprintf(buf, n, "person/%s", person);
     } else if (s_image_dsc.data) {
         strlcpy(buf, "image", n);
     } else if (!s_tv) {
@@ -3886,10 +3906,58 @@ static void passcode_screens_tick(void)
     }
 }
 
-/* Drawn files are held off the locked face. */
+#if CONFIG_MUSE_PERSON_PICKER
+/* The person session's expiry, every frame lit or dark (a session ends
+ * while the screen sleeps too), and its screens on lit frames. */
+static void person_rules_tick(void)
+{
+    muse_person_tick_now();
+}
+
+/* The chip owns the top row while it shows: the status icons, state
+ * and name rows shift below it (their build-time ys + chip height +
+ * 6), and come back when it hides. The v1.0 home hides those rows
+ * itself and places the chip under its date line instead. */
+static bool s_chip_layout_on;
+
+static void person_chip_layout(bool chip)
+{
+    if (chip == s_chip_layout_on || !s_status_row) {
+        return;
+    }
+    s_chip_layout_on = chip;
+    int shift = chip && !s_home ? MUSE_PERSON_CHIP_H + 6 : 0;
+    int state_h = lv_font_get_line_height(muse_lang_label_font(muse_lang_status("READY"), &lv_font_unscii_8));
+    lv_obj_align(s_status_row, LV_ALIGN_TOP_MID, 0,
+                 (muse_board->rim_controls ? 40 : s_small ? 1 : 20 + s_dy) + shift);
+    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0,
+                 (muse_board->rim_controls ? 64 : s_small ? 22 : 40 + s_dy) + shift);
+    lv_obj_align(s_name_lbl, LV_ALIGN_TOP_MID, 0,
+                 (muse_board->rim_controls ? 88 : s_small ? 24 + state_h : 60 + s_dy) + shift);
+}
+
+static void person_screens_tick(void)
+{
+    bool face = !s_tv || lv_tileview_get_tile_active(s_tv) == s_face;
+    if (!face && muse_person_picker_requested()) {
+        /* A gated press (or profile.clear) asked for the picker from
+         * another tile: bring the face back so it can be answered. */
+        lv_tileview_set_tile(s_tv, s_face, LV_ANIM_ON);
+        face = true;
+    }
+    muse_person_ui_tick(face);
+    person_chip_layout(muse_person_ui_chip_visible());
+    if (s_home) {
+        /* The picker's title takes the clock's place while it covers. */
+        muse_home_set_clock_visible(!muse_person_ui_covering());
+    }
+}
+#endif
+
+/* Drawn files are held off the locked face and the person picker. */
 static bool image_held_off(void)
 {
-    return muse_passcode_ui_locked_face();
+    return muse_passcode_ui_locked_face() || muse_person_ui_covering();
 }
 
 /* Every speaker change the
@@ -3990,6 +4058,9 @@ static void frame_tick_body(void)
         s_last_mode = mode;
     }
     passcode_rules_tick();
+#if CONFIG_MUSE_PERSON_PICKER
+    person_rules_tick();
+#endif
     update_card_wake();
     if (update_sleep()) {
         atomic_store(&s_ask_shown, false);   /* dark: the update card isn't on show, and its presses don't count */
@@ -4007,6 +4078,9 @@ static void frame_tick_body(void)
     }
 #endif
     passcode_screens_tick();
+#if CONFIG_MUSE_PERSON_PICKER
+    person_screens_tick();
+#endif
     muse_home_bench_tick();   /* the "Bench" mark, over whatever LVGL shows (over video: muse_call.c) */
     volume_watch();   /* before video, so a call's video shows it too */
 #if CONFIG_MUSE_VIDEO

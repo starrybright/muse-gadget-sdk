@@ -2290,6 +2290,60 @@ static char *build_register_json(void) {
     muse_apps_advertise(commands);   // app.run and app.stop
 #endif
 
+#if CONFIG_MUSE_PERSON_PICKER
+    // The person picker (muse_person.h): several people share this gadget,
+    // and the screen asks who is using it before the talk button works.
+    // These descriptions teach the routing: profile.get at the start of
+    // every turn from this gadget, then answer as that person.
+    add_command(commands, "profile.get",
+                "Who is using this shared gadget right now. Several people "
+                "(children, say) share it: the screen makes the user tap "
+                "their own tile before the talk button works, and the "
+                "session times out back to the picker. Call this at the "
+                "start of every voice turn that arrives from this gadget, "
+                "before answering: person_id and name say who is talking, "
+                "epoch changes whenever the person switches or the session "
+                "ends, and remaining_ms is how long the session has left. "
+                "Answer as that person: use their name, keep their context "
+                "in their own side chat, and match their age_band (see "
+                "profile.list). If person_id is 0, nobody is selected: ask "
+                "them to tap their tile first and don't answer the "
+                "question yet. If the epoch differs from the last turn's, "
+                "the person changed: greet the new person by name and "
+                "start from their context, not the previous person's.",
+                nullptr, nullptr);
+    add_command(commands, "profile.list",
+                "Everyone who can use this shared gadget: person_id, name, "
+                "age_band (0 parent, 1 preschool, 2 elementary, 3 teen), "
+                "whether they are the parent, and whether their tile needs "
+                "a PIN. Also whether the picker and the guest tile are on, "
+                "and the session timeout in seconds. Use it to set up a "
+                "side chat and memory per person; never reveal PINs (they "
+                "are not in here) or one person's context to another.",
+                nullptr, nullptr);
+    add_command(commands, "profile.clear",
+                "End the current person's session on this gadget and show "
+                "the person picker again, so the next user taps their own "
+                "tile. Use it when the user asks to switch person, or when "
+                "a turn clearly comes from someone else than profile.get "
+                "reported. Replies with the new profile.get state.",
+                nullptr, nullptr);
+    {
+        cJSON *rename_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(rename_required, "person_id", integer_param());
+        cJSON_AddItemToObject(rename_required, "name",
+                              string_param("The new name (UTF-8, at most 24 bytes)."));
+        add_command(commands, "profile.rename",
+                    "Rename one person on this shared gadget (their PIN, "
+                    "colour and history stay). The owner can ask you to "
+                    "rename a tile, e.g. when a child picks a nickname; "
+                    "people are otherwise managed on the gadget in "
+                    "Settings > People. Replies {ok, person_id, name}, or "
+                    "{ok: false, error}.",
+                    rename_required, nullptr);
+    }
+#endif
+
 #if CONFIG_HOMEHUB_VOICE
     cJSON *volume_optional = cJSON_CreateObject();
     cJSON *volume_param = cJSON_CreateObject();
